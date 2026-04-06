@@ -168,6 +168,62 @@ wrapper 生成必须同时支持：
 - 通过与 CLI 相同的内部日志路径写入指标
 - 保留真实 skill 的 stdout、stderr 和 exit code
 
+### 7.5 wrapper 的生效方式
+
+wrapper 不是一个“旁路监听器”，不会在外部被动监听 Agent 的行为。
+它生效的前提是：Agent 实际调用的 skill 执行入口，本身就是 wrapper。
+
+也就是说，调用链必须是：
+
+```text
+Agent -> run.py / run.sh / run.cmd -> real.py / real.sh / real.cmd / real.ps1
+```
+
+而不是：
+
+```text
+Agent -> real.*
+wrapper 在外部尝试感知
+```
+
+首版设计中，wrapper 知道“Agent 正在调用某个 skill”，不是通过 hook、拦截、代理或文件系统监听实现的，而是因为：
+
+- Agent 或 skill 运行时配置直接把 `run.*` 当作执行入口
+- `run.*` 所在目录天然对应一个 skill 目录
+- wrapper 从自己的所在目录推断 `skill_name`
+- wrapper 在启动真实入口前后完成计时与日志记录
+
+### 7.6 集成前提
+
+要让 wrapper 生效，必须满足以下前提之一：
+
+- skill 的标准执行入口已经是 `run.py`、`run.sh` 或 `run.cmd`
+- skill 的 `SKILL.md`、调用脚本或相关执行配置中，引用的是 `run.*`，而不是 `real.*`
+- 用户手动接入了一层自定义 wrapper，并在其中显式调用 `agent-skill-manager log` 或 `agent-skill-manager wrapper-run`
+
+如果 Agent 直接执行 `real.*`，而中间没有经过 `run.*` 或等效包装层，那么：
+
+- wrapper 不会生效
+- 本工具无法感知这次调用
+- 这次调用也不会进入统计数据
+
+### 7.7 自动生成 wrapper 的意义
+
+`generate-wrapper` 和 `init --generate-wrappers` 的作用，不只是“生成几个辅助文件”，而是为每个 skill 提供一层标准入口。
+
+当 skill 接入完成后，推荐约定是：
+
+- `real.*` 只保留真实业务逻辑
+- `run.*` 成为 Agent 应该调用的稳定入口
+
+这样 wrapper 才能稳定地承担以下职责：
+
+- 过滤无效调用
+- 统计 success 和 latency
+- 转发参数
+- 保留真实 exit code
+- 统一日志接入方式
+
 ## 8. CLI 命令
 
 首版暴露以下命令：
