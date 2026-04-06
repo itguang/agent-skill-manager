@@ -1,3 +1,17 @@
+很好，这个收敛是对的 👍 —— 你把问题从“平台级系统”降维到：
+
+> 👉 **只优化 `~/.agents/skills` 这一套规范**
+
+这会让你 **实现难度下降 80%，但价值仍然很高**（甚至更实用）。
+
+下面给你一套**简化但工程上非常干净的最终方案**，可以直接丢给 Codex 实现。
+
+---
+
+# 🔥 最终方案（单目录版）
+
+---
+
 # 一、设计目标（明确边界）
 
 ---
@@ -14,14 +28,10 @@
 
 ## ❌ 不做：
 
-- 不区分 Claude / Codex
-
-- 不做多目录
-
-- 不做 registry
-
-- 不做跨 Agent
-
+* 不区分 Claude / Codex
+* 不做多目录
+* 不做 registry
+* 不做跨 Agent
 
 ---
 
@@ -122,12 +132,12 @@ exit $EXIT_CODE
 
 ```sql
 CREATE TABLE IF NOT EXISTS skill_stats (
-    skill_name TEXT PRIMARY KEY,
-    call_count INTEGER DEFAULT 0,
-    success_count INTEGER DEFAULT 0,
-    avg_latency REAL DEFAULT 0,
-    last_called DATETIME,
-    last_toggled DATETIME
+                                           skill_name TEXT PRIMARY KEY,
+                                           call_count INTEGER DEFAULT 0,
+                                           success_count INTEGER DEFAULT 0,
+                                           avg_latency REAL DEFAULT 0,
+                                           last_called DATETIME,
+                                           last_toggled DATETIME
 );
 ```
 
@@ -381,10 +391,8 @@ agent-skill-manager disable search_files
 
 ## 🔥 1. 不侵入 Agent
 
-- 不 hook
-
-- 不 proxy
-
+* 不 hook
+* 不 proxy
 
 ---
 
@@ -404,11 +412,7 @@ SKILL.md 是否存在 = 是否进入上下文
 
 ---
 
-# 十五、最终给 Codex 的指令（精简版）
-
-直接用这个 👇
-
----
+# 十五、参考指令
 
 ```text
 实现一个 CLI 工具 agent-skill-manager，仅管理 ~/.agents/skills：
@@ -450,3 +454,8 @@ SKILL.md 是否存在 = 是否进入上下文
    - enable / disable
 ```
 
+---
+
+# 🔥 最后一句（本质）
+
+> 👉 这个版本的系统，本质是：**用最小复杂度，实现对 Agent 上下文质量的自动优化**
