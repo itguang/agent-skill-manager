@@ -78,7 +78,14 @@ skill 可见性只通过以下两个文件名控制：
 2. 用户运行 `agent-skill-manager generate-wrapper <skill-name>`
 3. 工具只为这个 skill 生成 wrapper 文件
 
-### 5.3 通过 wrapper 执行 skill
+### 5.3 删除单个 skill
+
+1. 用户运行 `agent-skill-manager remove <skill-name>`
+2. 工具删除该 skill 目录中的 wrapper 文件与其余 skill 文件
+3. 工具移除数据库中该 skill 的相关记录
+4. 命令完成后，该 skill 不再出现在扫描结果中
+
+### 5.4 通过 wrapper 执行 skill
 
 1. Agent 执行 `run.sh`、`run.cmd` 或 `run.py`
 2. wrapper 过滤无效调用
@@ -87,7 +94,7 @@ skill 可见性只通过以下两个文件名控制：
 5. wrapper 记录聚合指标
 6. wrapper 使用真实 skill 的 exit code 退出
 
-### 5.4 执行 skill 优化
+### 5.5 执行 skill 优化
 
 1. 用户运行 `agent-skill-manager optimize`
 2. 工具扫描 skill 目录
@@ -175,6 +182,7 @@ agent-skill-manager stats [--agents-home PATH] [--format table|json]
 agent-skill-manager optimize [--agents-home PATH] [--dry-run] [--format table|json]
 agent-skill-manager enable <skill-name> [--agents-home PATH]
 agent-skill-manager disable <skill-name> [--agents-home PATH]
+agent-skill-manager remove <skill-name> [--agents-home PATH]
 ```
 
 命令语义：
@@ -186,6 +194,7 @@ agent-skill-manager disable <skill-name> [--agents-home PATH]
 - `stats` 同时支持人类可读与机器可读输出
 - `optimize --dry-run` 只报告动作，不进行重命名
 - `enable` 与 `disable` 是直接的人工控制命令
+- `remove` 是强一致删除入口，用于同时删除 skill 文件、wrapper 文件和数据库记录
 
 ## 9. 配置
 
@@ -330,6 +339,20 @@ schema 必须定义以下两张表。
 由于 SQLite 没有原生列注释元数据，字段说明必须通过 schema 文件中的 SQL 注释实现。
 这部分属于设计要求，不是可选的文档润色。
 
+### 10.4 删除时的数据库同步规则
+
+当通过 `remove <skill-name>` 删除 skill 时，工具必须同步删除：
+
+- `skill_stats` 中对应 `skill_name` 的记录
+- `skill_state` 中对应 `skill_name` 的记录
+
+当用户绕过 CLI，直接手动删除 `<agents-home>/skills/<skill-name>` 目录时，工具无法做到实时拦截。
+这种情况下，后续任何会扫描 skills 目录的命令，例如 `init`、`stats`、`optimize`，都必须执行 reconcile：
+
+- 发现数据库中存在，但文件系统中已不存在的 `skill_name`
+- 自动清理该 `skill_name` 的数据库记录
+- 在输出中报告一次 `reconciled` 或 warning 信息，说明该 skill 是被动清理的
+
 ## 11. 指标与日志规则
 
 ### 11.1 有效调用规则
@@ -388,6 +411,18 @@ SKILL.md.disabled -> SKILL.md
 - 对已启用 skill 再次执行 enable，结果应为成功 no-op
 - 对已禁用 skill 再次执行 disable，结果应为成功 no-op
 
+### 12.5 删除语义
+
+`remove <skill-name>` 必须作为首版唯一的强一致删除入口。
+它必须做到以下几点：
+
+- 仅删除目标 skill 目录，不影响其他 skill
+- 删除该目录中的 wrapper 文件和其余 skill 文件
+- 删除完成后同步清理数据库记录
+- 当目标 skill 不存在时返回非零 exit code
+
+如果用户手动删除 skill 目录，系统只保证后续扫描时最终一致，不保证实时一致。
+
 ## 13. Optimize 算法
 
 optimize 完全由配置与当前聚合指标驱动。
@@ -396,14 +431,15 @@ optimize 完全由配置与当前聚合指标驱动。
 ### 13.1 评估顺序
 
 1. 扫描 `<agents-home>/skills` 下的所有 skill 目录
-2. 加载当前基于文件系统的启用/禁用状态
-3. 加载当前指标与配置参数
-4. 对 `call_count < min_call_count` 的 skill 跳过基于质量的禁用判断
-5. 如果 skill 仍处于 `toggle_cooldown_hours` 冷却期内，则跳过所有切换动作
-6. 当 skill 成功率低于 `min_success_rate` 时，执行禁用
-7. 当 `last_called_at` 超过 `stale_days` 时，执行禁用
-8. 对剩余启用 skill 按评分排序，并对超过 `max_active_skills` 的 skill 执行禁用
-9. 对当前已禁用 skill 按 `exploration_ratio` 概率尝试重新启用，同时仍要遵守冷却期
+2. 对数据库与文件系统做 reconcile，清理已不存在 skill 的陈旧记录
+3. 加载当前基于文件系统的启用/禁用状态
+4. 加载当前指标与配置参数
+5. 对 `call_count < min_call_count` 的 skill 跳过基于质量的禁用判断
+6. 如果 skill 仍处于 `toggle_cooldown_hours` 冷却期内，则跳过所有切换动作
+7. 当 skill 成功率低于 `min_success_rate` 时，执行禁用
+8. 当 `last_called_at` 超过 `stale_days` 时，执行禁用
+9. 对剩余启用 skill 按评分排序，并对超过 `max_active_skills` 的 skill 执行禁用
+10. 对当前已禁用 skill 按 `exploration_ratio` 概率尝试重新启用，同时仍要遵守冷却期
 
 ### 13.2 评分公式
 
@@ -445,6 +481,7 @@ score =
 - 数据库初始化失败
 - schema 执行失败
 - 对不存在 skill 执行 `generate-wrapper`
+- 对不存在 skill 执行 `remove`
 - 配置文件格式错误
 - wrapper 运行时找不到任何受支持的 `real.*` 入口
 
@@ -456,12 +493,14 @@ score =
 - 某个 skill 的目录结构异常
 - wrapper 文件已存在但未传 `--force`
 - 某个 skill 无法被 optimize，但其他 skill 仍可继续处理
+- 扫描时发现数据库里残留了已被手动删除 skill 的记录，并已自动 reconcile
 
 ### 14.3 输出风格
 
 批量命令应返回结构化汇总，至少包含以下计数：
 
 - changed
+- reconciled
 - skipped
 - warnings
 
@@ -515,6 +554,8 @@ src/agent_skill_manager/
 - `--agents-home` 覆盖逻辑
 - 配置加载与优先级合并
 - 基于 `SKILL.md` / `SKILL.md.disabled` 的状态识别
+- `remove` 删除 skill 目录后同步清理数据库记录
+- 扫描阶段发现文件系统已删除 skill 后的 reconcile 行为
 - enable/disable 的重命名行为
 - 使用配置系数的 latency EMA 更新
 - score 计算
@@ -534,8 +575,10 @@ src/agent_skill_manager/
 - `init --generate-wrappers` 为所有 skills 生成 wrappers
 - `generate-wrapper <skill-name>` 只为一个 skill 生成 wrappers
 - `generate-wrapper --force` 刷新已有 wrapper 文件
+- `remove <skill-name>` 删除 skill 目录并清理数据库记录
 - `wrapper-run` 执行一个假的 `real.py`，保留 exit code 并写入指标
 - `stats --format json` 返回稳定的机器可读结构
+- `stats` 或 `optimize` 扫描时，自动 reconcile 已手动删除 skill 的数据库残留
 - `optimize --dry-run` 报告预期动作且不修改文件系统
 - `optimize` 执行预期的重命名动作
 
